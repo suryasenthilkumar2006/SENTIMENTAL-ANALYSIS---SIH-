@@ -1,0 +1,600 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>SIH — Sentiment Analysis Prototype</title>
+
+  <!-- Chart.js for pie chart (CDN) -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+  <!-- pdf.js for extracting text from PDF files (CDN) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.10.107/pdf.min.js"></script>
+  <script>
+    // Defensive: set worker only if pdfjsLib loaded
+    if (window && window.pdfjsLib) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc =
+        "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.10.107/pdf.worker.min.js";
+    } else {
+      console.warn('pdfjsLib not available at head load. PDF parsing may fail.');
+    }
+  </script>
+
+  <style>
+    /* ---- Simple clean UI ---- */
+    :root{
+      --bg:#0f1724; --card:#0b1220; --accent:#8b0000; --muted:#94a3b8;
+      --glass: rgba(255,255,255,0.03);
+      --success: #16a34a;
+      --danger: #ef4444;
+    }
+    *{box-sizing:border-box}
+    body{
+      margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,Arial;color:#e6eef8;
+      background: linear-gradient(180deg,#071021,#071827 80%);
+      -webkit-font-smoothing:antialiased;
+    }
+    .container{max-width:1100px;margin:28px auto;padding:18px}
+    header{display:flex;align-items:center;gap:16px}
+    .logo{width:56px;height:56px;border-radius:10px;background:linear-gradient(135deg,var(--accent),#b23a3a);display:flex;align-items:center;justify-content:center;font-weight:700;color:white;box-shadow:0 8px 20px rgba(0,0,0,.45)}
+    h1{margin:0;font-size:20px}
+    p.lead{margin:6px 0 18px;color:var(--muted);font-size:14px}
+
+    /* layout */
+    .grid{display:grid;grid-template-columns:1fr 380px;gap:18px;margin-top:18px}
+    @media (max-width:980px){.grid{grid-template-columns:1fr}}
+
+    .card{background:linear-gradient(180deg, rgba(255,255,255,0.02), transparent);padding:18px;border-radius:12px;border:1px solid rgba(255,255,255,0.03);box-shadow:0 10px 30px rgba(2,6,23,0.6)}
+
+    /* uploader */
+    .uploader{border:2px dashed rgba(255,255,255,0.06);border-radius:12px;padding:18px;display:flex;gap:14px;align-items:center;flex-direction:column;min-height:180px;justify-content:center}
+    .uploader.dragover{border-color:rgba(139,0,0,0.9);background:linear-gradient(90deg, rgba(139,0,0,0.02), transparent)}
+    .uploader p{margin:0;color:var(--muted)}
+    .file-info{display:flex;align-items:center;gap:12px;width:100%;justify-content:space-between;padding-top:12px}
+    .file-card{display:flex;gap:12px;align-items:center}
+    .file-icon{width:56px;height:56px;border-radius:8px;background:rgba(255,255,255,0.03);display:flex;align-items:center;justify-content:center;font-weight:700}
+    .file-meta{font-size:13px;color:var(--muted)}
+    .analyze-btn{padding:10px 14px;border-radius:10px;border:0;background:#374151;color:white;font-weight:700;cursor:not-allowed;opacity:0.6}
+    .analyze-btn.enabled{cursor:pointer;background:var(--success);opacity:1}
+
+    /* options */
+    .options{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}
+    .option{padding:10px 12px;border-radius:10px;background:transparent;border:1px solid rgba(255,255,255,0.05);cursor:pointer;color:var(--muted);font-weight:700}
+    .option.active{background:linear-gradient(90deg,var(--accent),#c14b4b);color:white}
+
+    /* outputs */
+    .output-area{margin-top:14px}
+    .word-cloud{display:flex;flex-wrap:wrap;gap:8px;padding:12px;border-radius:8px;background:rgba(255,255,255,0.02)}
+    .wc-tag{padding:6px 8px;border-radius:8px;background:rgba(255,255,255,0.03);font-weight:700}
+
+    .summary{line-height:1.6;color:var(--muted);padding:12px;border-radius:8px;background:rgba(255,255,255,0.02)}
+
+    .sentiment-container{display:flex;gap:12px;align-items:flex-start}
+    @media (max-width:980px){.sentiment-container{flex-direction:column}}
+    .comment-list{flex:1;max-height:420px;overflow:auto;padding:12px;border-radius:8px;background:rgba(255,255,255,0.02)}
+    .comment{padding:10px;border-radius:8px;margin-bottom:8px;border:1px solid rgba(255,255,255,0.03)}
+    .comment.pos{border-left:6px solid #16a34a}
+    .comment.neg{border-left:6px solid #ef4444}
+    .comment.neu{border-left:6px solid #94a3b8}
+
+    .filters{display:flex;gap:8px;margin-bottom:8px}
+    .filter-btn{padding:8px 10px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:var(--muted);cursor:pointer}
+    .filter-btn.active{background:rgba(255,255,255,0.03);color:white}
+    .small{font-size:13px;padding:6px 8px;border-radius:6px}
+
+    footer{margin-top:18px;color:var(--muted);font-size:13px}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="logo">SIH</div>
+      <div>
+        <h1>Sentiment analysis — E-Consultation prototype</h1>
+        <p class="lead">Upload comments (CSV / JSON / PDF / TXT). Click Analyze → choose Word Cloud / Summarize / Sentiment Analysis.</p>
+      </div>
+    </header>
+
+    <div class="grid">
+      <!-- left: main -->
+      <main>
+        <div class="card">
+          <h3 style="margin-top:0">1. Upload a file</h3>
+
+          <div id="uploader" class="uploader" tabindex="0">
+            <div style="text-align:center">
+              <strong>Drag &amp; drop your file here</strong>
+              <p>or <label style="color:#fff;text-decoration:underline;cursor:pointer"><input id="fileInput" type="file" accept=".csv,.json,.pdf,.txt" style="display:none">select a file</label></p>
+              <p style="font-size:13px;color:var(--muted)">Accepted: CSV, JSON, PDF, TXT</p>
+            </div>
+
+            <div id="fileCard" style="display:none" class="file-info">
+              <div class="file-card">
+                <div class="file-icon" id="fileIcon">📄</div>
+                <div>
+                  <div id="fileName" style="font-weight:700"></div>
+                  <div class="file-meta" id="fileSize"></div>
+                </div>
+              </div>
+              <div>
+                <button id="removeFile" class="filter-btn small">Remove</button>
+              </div>
+            </div>
+          </div>
+
+          <div style="display:flex;align-items:center;gap:12px;margin-top:12px">
+            <button id="analyzeBtn" class="analyze-btn" disabled>Analyze</button>
+            <div style="color:var(--muted);font-size:13px">(Analyze is enabled only after upload)</div>
+          </div>
+
+          <div id="postAnalyze" style="display:none" class="output-area">
+            <h3 style="margin-top:12px">2. Choose an output</h3>
+            <div class="options">
+              <div id="optWord" class="option">Word Cloud</div>
+              <div id="optSum" class="option">Summarization</div>
+              <div id="optSent" class="option">Sentimental Analysis</div>
+            </div>
+
+            <!-- outputs -->
+            <div id="output" style="margin-top:12px">
+              <!-- dynamic content here -->
+            </div>
+          </div>
+        </div>
+
+        <div style="height:12px"></div>
+      </main>
+
+      <!-- right: info / preview -->
+      <aside>
+        <div class="card">
+          <h3 style="margin-top:0">Preview / Quick actions</h3>
+          <div style="color:var(--muted);font-size:13px">
+            <p><strong>File:</strong> <span id="previewName">—</span></p>
+            <p><strong>Size:</strong> <span id="previewSize">—</span></p>
+            <p><strong>Comments found:</strong> <span id="previewCount">0</span></p>
+          </div>
+
+          <div style="margin-top:12px;display:flex;gap:8px">
+            <button id="downloadJson" class="filter-btn small">Download JSON</button>
+            <button id="clearAll" class="filter-btn small">Clear</button>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <footer>
+      <div style="display:flex;gap:12px;align-items:center;justify-content:space-between">
+        <div>Prototype for SIH — Sentiment analysis (client-side)</div>
+        <div style="color:var(--muted)">Built for demo</div>
+      </div>
+    </footer>
+  </div>
+
+<script>
+/* ---------- helpers ---------- */
+function humanSize(bytes){
+  if(bytes===0) return '0 B';
+  const k=1024, sizes=['B','KB','MB','GB'];
+  let i=Math.floor(Math.log(bytes)/Math.log(k));
+  return parseFloat((bytes/Math.pow(k,i)).toFixed(2))+' '+sizes[i];
+}
+function el(q){ return document.querySelector(q) }
+
+/* ---------- UI elements ---------- */
+const uploader = el('#uploader');
+const fileInput = el('#fileInput');
+const fileCard = el('#fileCard');
+const fileNameEl = el('#fileName');
+const fileSizeEl = el('#fileSize');
+const fileIcon = el('#fileIcon');
+const removeFileBtn = el('#removeFile');
+const analyzeBtn = el('#analyzeBtn');
+const postAnalyze = el('#postAnalyze');
+const optWord = el('#optWord');
+const optSum = el('#optSum');
+const optSent = el('#optSent');
+const output = el('#output');
+const previewName = el('#previewName');
+const previewSize = el('#previewSize');
+const previewCount = el('#previewCount');
+const downloadJson = el('#downloadJson');
+const clearAll = el('#clearAll');
+let loadedFile = null;
+let extractedComments = []; // array of strings
+
+/* ---------- drag and drop ---------- */
+['dragenter','dragover'].forEach(ev=>{
+  uploader.addEventListener(ev,e=>{
+    e.preventDefault(); e.stopPropagation();
+    uploader.classList.add('dragover');
+  });
+});
+['dragleave','drop'].forEach(ev=>{
+  uploader.addEventListener(ev,e=>{
+    e.preventDefault(); e.stopPropagation();
+    uploader.classList.remove('dragover');
+  });
+});
+uploader.addEventListener('drop', e=>{
+  const f = e.dataTransfer.files[0];
+  if(f) handleFile(f);
+});
+
+/* choose file */
+fileInput.addEventListener('change', e=>{
+  if(e.target.files.length) handleFile(e.target.files[0]);
+});
+
+/* remove file */
+removeFileBtn.addEventListener('click', ()=>{ clearFile(); });
+
+/* clear all */
+clearAll.addEventListener('click', ()=>{ clearFile(); });
+
+/* analyze button */
+analyzeBtn.addEventListener('click', ()=>{
+  if(!loadedFile) return;
+  postAnalyze.style.display='block';
+  optWord.classList.remove('active'); optSum.classList.remove('active'); optSent.classList.remove('active');
+  output.innerHTML = '<div style="color:var(--muted)">Choose an option above to generate output.</div>';
+});
+
+/* download extracted JSON */
+downloadJson.addEventListener('click', ()=>{
+  if(!extractedComments.length) return alert('No comments to download');
+  const blob = new Blob([JSON.stringify(extractedComments,null,2)], {type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a=document.createElement('a'); a.href=url; a.download='comments.json'; a.click();
+  URL.revokeObjectURL(url);
+});
+
+/* option clicks */
+optWord.addEventListener('click', ()=>{ setActiveOption(optWord); renderWordCloud(); });
+optSum.addEventListener('click', ()=>{ setActiveOption(optSum); renderSummary(); });
+optSent.addEventListener('click', ()=>{ setActiveOption(optSent); renderSentiment(); });
+
+function setActiveOption(elm){
+  [optWord,optSum,optSent].forEach(o=>o.classList.remove('active'));
+  elm.classList.add('active');
+}
+
+/* ---------- file handling & parsing ---------- */
+async function handleFile(file){
+  loadedFile = file;
+  fileCard.style.display='flex';
+  fileNameEl.textContent = file.name;
+  fileSizeEl.textContent = humanSize(file.size);
+  fileIcon.textContent = iconFor(file.name);
+  previewName.textContent = file.name;
+  previewSize.textContent = humanSize(file.size);
+
+  // enable analyze button
+  analyzeBtn.disabled = false;
+  analyzeBtn.classList.add('enabled');
+  analyzeBtn.style.cursor = 'pointer';
+
+  // read content based on type
+  const ext = file.name.split('.').pop().toLowerCase();
+  try{
+    if(ext==='csv'){
+      const text = await file.text();
+      extractedComments = parseCSVComments(text);
+    } else if(ext==='json'){
+      const text = await file.text();
+      extractedComments = parseJSONComments(text);
+    } else if(ext==='pdf'){
+      // defensive: if pdfjsLib missing, inform user
+      if(!window.pdfjsLib){
+        throw new Error('PDF parsing not available (pdfjsLib not loaded). Use CSV/JSON/TXT or run via HTTP server.');
+      }
+      const text = await extractTextFromPDF(file);
+      extractedComments = splitToComments(text);
+    } else if(ext==='txt'){
+      const text = await file.text();
+      extractedComments = splitToComments(text);
+    } else {
+      // unknown, attempt text
+      const text = await file.text();
+      extractedComments = splitToComments(text);
+    }
+  } catch(err){
+    console.error(err);
+    alert('Error reading file: '+ (err && err.message ? err.message : err));
+    extractedComments = [];
+  }
+
+  previewCount.textContent = extractedComments.length;
+  if(extractedComments.length===0){
+    previewCount.textContent = '0 (could not extract comments)';
+  }
+}
+
+/* helper: choose icon */
+function iconFor(name){
+  const e = name.split('.').pop().toLowerCase();
+  if(e==='pdf') return '📕';
+  if(e==='csv') return '📑';
+  if(e==='json') return '🗂️';
+  if(e==='txt') return '📄';
+  return '📁';
+}
+
+/* clear file */
+function clearFile(){
+  loadedFile = null;
+  extractedComments = [];
+  fileCard.style.display='none';
+  analyzeBtn.disabled=true;
+  analyzeBtn.classList.remove('enabled');
+  analyzeBtn.style.cursor='not-allowed';
+  postAnalyze.style.display='none';
+  output.innerHTML='';
+  previewName.textContent='—';
+  previewSize.textContent='—';
+  previewCount.textContent='0';
+  fileInput.value='';
+}
+
+/* ---------- CSV parsing (simple) ---------- */
+function parseCSVComments(text){
+  const lines = text.split(/\r?\n/).filter(l=>l.trim().length>0);
+  if(lines.length===0) return [];
+  const rows = lines.map(r => splitCSVLine(r));
+  const header = rows[0];
+  const lc = header.map(h=>h.toLowerCase());
+  const candIdx = lc.findIndex(h => h.includes('comment') || h.includes('text') || h.includes('feedback'));
+  let comments = [];
+  if(candIdx>=0){
+    for(let i=1;i<rows.length;i++){
+      if(rows[i][candIdx]) comments.push(rows[i][candIdx]);
+    }
+  } else {
+    for(let r of rows) comments.push(r.join(' '));
+  }
+  return comments;
+}
+function splitCSVLine(line){
+  const out=[]; let cur=''; let inQ=false;
+  for(let i=0;i<line.length;i++){
+    const ch=line[i];
+    if(ch==='\"'){ inQ=!inQ; continue; }
+    if(ch===',' && !inQ){ out.push(cur.trim()); cur=''; } else cur+=ch;
+  }
+  out.push(cur.trim());
+  return out;
+}
+
+/* ---------- JSON parsing ---------- */
+function parseJSONComments(text){
+  let data;
+  try{ data = JSON.parse(text); } catch(e){ console.warn('JSON parse failed', e); return []; }
+  let comments=[];
+  if(Array.isArray(data)){
+    for(let item of data){
+      if(typeof item==='string') comments.push(item);
+      else if(typeof item==='object'){
+        if(item.comment) comments.push(item.comment);
+        else if(item.text) comments.push(item.text);
+        else if(item.body) comments.push(item.body);
+        else comments.push(JSON.stringify(item));
+      }
+    }
+  } else if(typeof data==='object'){
+    for(let k of ['comments','data','items']){
+      if(data[k] && Array.isArray(data[k])){
+        for(let it of data[k]){
+          if(typeof it==='string') comments.push(it);
+          else if(typeof it==='object'){
+            comments.push(it.comment||it.text||JSON.stringify(it));
+          }
+        }
+        return comments;
+      }
+    }
+    comments.push(JSON.stringify(data));
+  } else if(typeof data==='string'){
+    comments.push(data);
+  }
+  return comments;
+}
+
+/* ---------- PDF extraction using pdf.js (defensive) ---------- */
+async function extractTextFromPDF(file){
+  if(!window.pdfjsLib){
+    throw new Error('pdfjsLib is not loaded. Ensure pdf.min.js and worker are available.');
+  }
+  try{
+    const arrayBuffer = await file.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({data: arrayBuffer}).promise;
+    let fullText = '';
+    for(let i=1;i<=pdf.numPages;i++){
+      const page = await pdf.getPage(i);
+      const content = await page.getTextContent();
+      const strings = content.items.map(it => it.str || '');
+      fullText += strings.join(' ') + '\n\n';
+    }
+    return fullText;
+  } catch(err){
+    console.error('PDF extraction failed:', err);
+    throw new Error('PDF extraction failed: ' + (err && err.message ? err.message : err));
+  }
+}
+
+/* ---------- text -> comments splitting ---------- */
+function splitToComments(text){
+  if(!text) return [];
+  const paras = text.split(/\n\s*\n/).map(p=>p.trim()).filter(p=>p.length>10);
+  if(paras.length>1) return paras;
+  const sents = text.split(/(?<=[.?!])\s+/).map(s=>s.trim()).filter(s=>s.length>10);
+  return sents.length? sents : [text.trim()];
+}
+
+/* ---------- Word frequency & Word Cloud ---------- */
+function tokenize(text){
+  return text.toLowerCase()
+    .replace(/https?:\/\/\S+/g,'')
+    .replace(/[^a-z0-9\s]/g,' ')
+    .split(/\s+/).filter(w=>w.length>2 && !stopwords.has(w));
+}
+const stopwords = new Set(['the','and','for','you','with','this','that','from','are','have','was','were','will','your','not','but','they','their','them','can','also','which','when','what','how','all','our','may','into','these','said']);
+
+function computeFrequencies(comments){
+  const freq = new Map();
+  for(const c of comments){
+    const toks = tokenize(c);
+    for(const t of toks) freq.set(t,(freq.get(t)||0)+1);
+  }
+  return Array.from(freq.entries()).sort((a,b)=>b[1]-a[1]);
+}
+
+function renderWordCloud(){
+  if(!extractedComments.length){ output.innerHTML='<div style="color:var(--muted)">No comments found to build a word cloud.</div>'; return; }
+  const freqs = computeFrequencies(extractedComments);
+  const top = freqs.slice(0,45);
+  const max = top.length? top[0][1] : 1;
+  const container = document.createElement('div');
+  container.className='word-cloud';
+  for(const [word,count] of top){
+    const tag = document.createElement('div');
+    tag.className='wc-tag';
+    const size = 12 + Math.round((count/max)*22);
+    tag.style.fontSize = size+'px';
+    tag.textContent = `${word} (${count})`;
+    container.appendChild(tag);
+  }
+  output.innerHTML=''; output.appendChild(container);
+}
+
+/* ---------- Summarization (simple extractive) ---------- */
+function sentenceSplit(text){
+  return text.split(/(?<=[.?!])\s+/).map(s=>s.trim()).filter(s=>s.length>20);
+}
+function renderSummary(){
+  if(!extractedComments.length){ output.innerHTML='<div style="color:var(--muted)">No comments to summarize.</div>'; return; }
+  const text = extractedComments.join(' ');
+  const sents = sentenceSplit(text);
+  if(sents.length===0){ output.innerHTML='<div style="color:var(--muted)">Not enough text to summarize.</div>'; return; }
+  const wordFreq = new Map();
+  for(const w of tokenize(text)){ wordFreq.set(w,(wordFreq.get(w)||0)+1); }
+  const sentScores = sents.map(s=>{
+    const toks = tokenize(s);
+    let sc=0;
+    for(const t of toks) sc += (wordFreq.get(t) || 0);
+    return {s,sc};
+  });
+  sentScores.sort((a,b)=>b.sc - a.sc);
+  const top = sentScores.slice(0, Math.min(5, Math.max(1, Math.floor(sents.length/6))));
+  top.sort((a,b)=> sents.indexOf(a.s) - sents.indexOf(b.s));
+  const summaryText = top.map(t=>t.s).join(' ');
+  const elSummary = document.createElement('div');
+  elSummary.className='summary';
+  elSummary.innerHTML = `<strong>Summary</strong><p style="margin-top:8px">${summaryText}</p>`;
+  output.innerHTML=''; output.appendChild(elSummary);
+}
+
+/* ---------- Sentiment Analysis ---------- */
+const positiveWords = new Set(['good','great','excellent','happy','satisfied','positive','love','nice','helpful','useful','appreciate','agree','support','improved']);
+const negativeWords = new Set(['bad','poor','worse','worst','hate','angry','disappointed','complain','problem','issue','delay','unsatisfied','negative','difficult','hard','concern']);
+
+function classifySentiment(text){
+  const toks = tokenize(text);
+  let pos=0, neg=0;
+  for(const t of toks){
+    if(positiveWords.has(t)) pos++;
+    if(negativeWords.has(t)) neg++;
+  }
+  if(pos>neg && pos>=1) return 'positive';
+  if(neg>pos && neg>=1) return 'negative';
+  return 'neutral';
+}
+
+function renderSentiment(){
+  if(!extractedComments.length){ output.innerHTML='<div style="color:var(--muted)">No comments to analyze.</div>'; return; }
+  const classified = extractedComments.map(c=>({text:c, label: classifySentiment(c)}));
+  const counts = classified.reduce((acc,it)=>{
+    acc[it.label] = (acc[it.label]||0) + 1; return acc;
+  },{});
+  const posN = counts.positive || 0, negN = counts.negative || 0, neuN = counts.neutral || 0;
+
+  const wrap = document.createElement('div');
+  wrap.className='sentiment-container';
+
+  const chartCol = document.createElement('div');
+  chartCol.style.width='320px';
+  const canvas = document.createElement('canvas');
+  canvas.id = 'sentChart';
+  canvas.height = 260;
+  chartCol.appendChild(canvas);
+  wrap.appendChild(chartCol);
+
+  const listCol = document.createElement('div');
+  listCol.className='comment-list';
+  const filtersDiv = document.createElement('div');
+  filtersDiv.className='filters';
+  const fAll = createFilterBtn('All', 'all', true);
+  const fPos = createFilterBtn('Positive ('+posN+')','positive');
+  const fNeg = createFilterBtn('Negative ('+negN+')','negative');
+  const fNeu = createFilterBtn('Neutral ('+neuN+')','neutral');
+  filtersDiv.appendChild(fAll); filtersDiv.appendChild(fPos); filtersDiv.appendChild(fNeg); filtersDiv.appendChild(fNeu);
+  listCol.appendChild(filtersDiv);
+
+  const commentsContainer = document.createElement('div');
+  commentsContainer.id = 'commentsContainer';
+  listCol.appendChild(commentsContainer);
+  wrap.appendChild(listCol);
+
+  output.innerHTML=''; output.appendChild(wrap);
+
+  function renderComments(filter){
+    commentsContainer.innerHTML='';
+    const toShow = classified.filter(c=> filter==='all' ? true : c.label===filter);
+    for(const c of toShow){
+      const d = document.createElement('div');
+      d.className='comment '+ (c.label==='positive'?'pos': (c.label==='negative'?'neg':'neu'));
+      d.innerHTML = `<div style="font-size:13px;color:var(--muted)"><strong>${c.label.toUpperCase()}</strong> — ${escapeHtml(c.text)}</div>`;
+      commentsContainer.appendChild(d);
+    }
+  }
+  renderComments('all');
+
+  if(window.Chart){
+    const ctx = canvas.getContext('2d');
+    if(window.currentSentChart) window.currentSentChart.destroy();
+    window.currentSentChart = new Chart(ctx, {
+      type:'pie',
+      data:{
+        labels:['Positive','Negative','Neutral'],
+        datasets:[{data:[posN,negN,neuN], backgroundColor:['#16a34a','#ef4444','#94a3b8']}]
+      },
+      options:{
+        responsive:true,
+        plugins:{legend:{position:'bottom'}},
+      }
+    });
+  } else {
+    chartCol.appendChild(document.createTextNode('Chart.js not loaded.'));
+  }
+
+  function createFilterBtn(text, key, active=false){
+    const b = document.createElement('button');
+    b.className='filter-btn';
+    if(active) b.classList.add('active');
+    b.textContent = text;
+    b.addEventListener('click', ()=>{
+      Array.from(filtersDiv.children).forEach(ch=>ch.classList.remove('active'));
+      b.classList.add('active');
+      renderComments(key==='all'?'all':key);
+    });
+    return b;
+  }
+}
+
+/* ---------- utility ---------- */
+function escapeHtml(str){ return str.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'); }
+
+/* ---------- initial state ---------- */
+clearFile();
+</script>
+</body>
+</html>
